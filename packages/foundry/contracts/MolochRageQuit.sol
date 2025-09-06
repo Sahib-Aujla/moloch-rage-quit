@@ -6,6 +6,10 @@ contract MolochRageQuit {
     error MolochRageQuit__NotAMember();
     error MolochRageQuit__InvalidContractAddress();
     error MolochRageQuit__ProposalDoesNotExist();
+    error MolochRageQuit__MemberAlreadyVoted(address);
+    error MolochRageQuit__DeadlineNotPassed(uint256);
+    error MolochRageQuit__MajorityNotReached();
+    error MolochRageQuit__ContractCallFailed(address);
     // Events
     event ProposalCreated(
         uint proposalId,
@@ -104,12 +108,32 @@ contract MolochRageQuit {
         uint proposalId
     ) external nonMember isProposalExisting(proposalId) {
         Proposal storage p = proposals[proposalId];
+        if (p.voters[msg.sender] == true) {
+            revert MolochRageQuit__MemberAlreadyVoted(msg.sender);
+        }
         p.votes += s_shares[msg.sender];
         p.voters[msg.sender] = true;
         emit Voted(proposalId, msg.sender);
     }
 
-    function executeProposal(uint proposalId) external {}
+    function executeProposal(
+        uint proposalId
+    ) external isProposalExisting(proposalId) {
+        //check deadline
+        Proposal storage p = proposals[proposalId];
+        if (p.deadline > block.timestamp) {
+            revert MolochRageQuit__DeadlineNotPassed(p.deadline);
+        }
+        uint minVotes = (totalShares * 50) / 100;
+        if (p.votes < minVotes) {
+            revert MolochRageQuit__MajorityNotReached();
+        }
+        //execute the contract
+        (bool success, ) = p.contractAddress.call(p.contractData);
+        if (!success) {
+            revert MolochRageQuit__ContractCallFailed(p.contractAddress);
+        }
+    }
 
     function rageQuit() public {}
 
