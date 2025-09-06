@@ -10,6 +10,9 @@ contract MolochRageQuit {
     error MolochRageQuit__DeadlineNotPassed(uint256);
     error MolochRageQuit__MajorityNotReached();
     error MolochRageQuit__ContractCallFailed(address);
+    error MolochRageQuit__ContractAlreadyExecuted(address);
+    error MolochRageQuit__InvalidDeadline();
+    error MolochRageQuit__TransactionFailed();
     // Events
     event ProposalCreated(
         uint proposalId,
@@ -29,12 +32,14 @@ contract MolochRageQuit {
         bytes contractData;
         uint256 deadline;
         uint256 votes;
+        bool isExecuted;
         mapping(address => bool) voters;
     }
 
     mapping(address => uint256) s_shares;
-    Proposal[] proposals;
+    mapping(uint256 => Proposal) proposals;
     uint256 totalShares;
+    uint256 s_proposals;
 
     constructor(uint initialShares) {
         s_shares[msg.sender] = initialShares;
@@ -80,13 +85,18 @@ contract MolochRageQuit {
         bytes memory data,
         uint deadline
     ) external onlyMember zeroAddress(contractToCall) {
-        Proposal storage p = proposals.push();
+        if (deadline == 0) {
+            revert MolochRageQuit__InvalidDeadline();
+        }
+        s_proposals++;
+        Proposal storage p = proposals[s_proposals];
         p.contractAddress = contractToCall;
         p.contractData = data;
         p.deadline = deadline;
+        p.proposer = msg.sender;
 
         emit ProposalCreated(
-            proposals.length - 1,
+            s_proposals,
             msg.sender,
             contractToCall,
             data,
@@ -124,10 +134,14 @@ contract MolochRageQuit {
         if (p.deadline > block.timestamp) {
             revert MolochRageQuit__DeadlineNotPassed(p.deadline);
         }
+        if (p.isExecuted == true) {
+            revert MolochRageQuit__ContractAlreadyExecuted(p.contractAddress);
+        }
         uint minVotes = (totalShares * 50) / 100;
         if (p.votes < minVotes) {
             revert MolochRageQuit__MajorityNotReached();
         }
+        emit ProposalExecuted(proposalId);
         //execute the contract
         (bool success, ) = p.contractAddress.call(p.contractData);
         if (!success) {
@@ -135,13 +149,24 @@ contract MolochRageQuit {
         }
     }
 
-    function rageQuit() public {}
+    function rageQuit() public nonMember {
+        uint256 ethToSend = (s_shares[msg.sender] * address(this).balance) /
+            totalShares;
+
+        s_shares[msg.sender] = 0;
+        emit RageQuit(msg.sender, ethToSend);
+        (bool success, ) = payable(msg.sender).call{value: ethToSend}("");
+        if (!success) {
+            revert MolochRageQuit__TransactionFailed();
+        }
+    }
 
     function getProposal(
         uint proposalId
     )
         external
         view
+        isProposalExisting(proposalId)
         returns (
             address proposer,
             address contractAddr,
