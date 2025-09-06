@@ -5,7 +5,7 @@ import {console2} from "../lib/forge-std/src/console2.sol";
 contract MolochRageQuit {
     error MolochRageQuit__NotAMember();
     error MolochRageQuit__InvalidContractAddress();
-
+    error MolochRageQuit__ProposalDoesNotExist();
     // Events
     event ProposalCreated(
         uint proposalId,
@@ -58,6 +58,19 @@ contract MolochRageQuit {
         _;
     }
 
+    modifier nonMember() {
+        if (s_shares[msg.sender] == 0) {
+            revert MolochRageQuit__NotAMember();
+        }
+        _;
+    }
+    modifier isProposalExisting(uint pId) {
+        if (proposals[pId].contractAddress == address(0)) {
+            revert MolochRageQuit__ProposalDoesNotExist();
+        }
+        _;
+    }
+
     function propose(
         address contractToCall,
         bytes memory data,
@@ -83,15 +96,22 @@ contract MolochRageQuit {
     ) external onlyContract zeroAddress(newMember) {
         s_shares[newMember] += shares;
         totalShares += shares;
-        
+
         emit MemberAdded(newMember);
     }
 
-    function vote(uint proposalId) external {}
+    function vote(
+        uint proposalId
+    ) external nonMember isProposalExisting(proposalId) {
+        Proposal storage p = proposals[proposalId];
+        p.votes += s_shares[msg.sender];
+        p.voters[msg.sender] = true;
+        emit Voted(proposalId, msg.sender);
+    }
 
     function executeProposal(uint proposalId) external {}
 
-    function rageQuit() external {}
+    function rageQuit() public {}
 
     function getProposal(
         uint proposalId
@@ -121,4 +141,8 @@ contract MolochRageQuit {
     }
 
     receive() external payable {}
+
+    fallback() external {
+        rageQuit();
+    }
 }
